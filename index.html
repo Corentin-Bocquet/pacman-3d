@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PAC-MAN 3D | Ultra Premium Edition</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            background: linear-gradient(135deg, #0a0e27 0%, #1a1e3e 50%, #2a2e4e 100%);
+            color: white;
+        }
+        
+        #gameCanvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        
+        #ui {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            padding: 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            pointer-events: none;
+            z-index: 100;
+        }
+        
+        #score, #lives, #level {
+            background: rgba(0, 0, 0, 0.7);
+            padding: 15px 25px;
+            border-radius: 15px;
+            font-size: 24px;
+            font-weight: bold;
+            backdrop-filter: blur(10px);
+            border: 2px solid rgba(255, 255, 0, 0.3);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+        }
+        
+        #score {
+            background: linear-gradient(135deg, rgba(255, 215, 0, 0.2), rgba(255, 165, 0, 0.2));
+            color: #ffd700;
+        }
+        
+        #lives {
+            background: linear-gradient(135deg, rgba(255, 0, 0, 0.2), rgba(255, 100, 100, 0.2));
+            color: #ff6b6b;
+        }
+        
+        #level {
+            background: linear-gradient(135deg, rgba(0, 255, 255, 0.2), rgba(0, 200, 255, 0.2));
+            color: #00ffff;
+        }
+        
+        #startScreen, #gameOver {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.9);
+            z-index: 1000;
+            backdrop-filter: blur(20px);
+        }
+        
+        h1 {
+            font-size: 80px;
+            margin-bottom: 30px;
+            text-shadow: 0 0 20px #ffd700, 0 0 40px #ffd700;
+            background: linear-gradient(45deg, #ffd700, #ffed4e, #ffd700);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            animation: glow 2s ease-in-out infinite;
+        }
+        
+        @keyframes glow {
+            0%, 100% { filter: brightness(1); }
+            50% { filter: brightness(1.3); }
+        }
+        
+        button {
+            padding: 20px 60px;
+            font-size: 28px;
+            background: linear-gradient(135deg, #ffd700 0%, #ffed4e 100%);
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            font-weight: bold;
+            color: #0a0e27;
+            box-shadow: 0 10px 30px rgba(255, 215, 0, 0.5);
+            transition: all 0.3s ease;
+            pointer-events: all;
+        }
+        
+        button:hover {
+            transform: translateY(-5px) scale(1.05);
+            box-shadow: 0 15px 40px rgba(255, 215, 0, 0.7);
+        }
+        
+        button:active {
+            transform: translateY(-2px) scale(1.02);
+        }
+        
+        #instructions {
+            margin-top: 40px;
+            text-align: center;
+            font-size: 20px;
+            color: #aaa;
+            max-width: 600px;
+        }
+        
+        #instructions p {
+            margin: 10px 0;
+        }
+        
+        .hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="startScreen">
+        <h1>PAC-MAN 3D</h1>
+        <button onclick="startGame()">START GAME</button>
+        <div id="instructions">
+            <p><strong>Arrow Keys</strong> or <strong>WASD</strong> - Move Pac-Man</p>
+            <p><strong>Mouse</strong> - Rotate Camera</p>
+            <p>Eat all pellets and avoid ghosts!</p>
+        </div>
+    </div>
+
+    <div id="gameOver" class="hidden">
+        <h1>GAME OVER</h1>
+        <p id="finalScore" style="font-size: 36px; margin-bottom: 30px;"></p>
+        <button onclick="location.reload()">PLAY AGAIN</button>
+    </div>
+
+    <div id="ui">
+        <div id="score">Score: <span id="scoreValue">0</span></div>
+        <div id="level">Level: <span id="levelValue">1</span></div>
+        <div id="lives">Lives: <span id="livesValue">3</span></div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // Game State
+        let scene, camera, renderer;
+        let pacman, ghosts = [], pellets = [], powerPellets = [];
+        let maze = [];
+        let score = 0, lives = 3, level = 1;
+        let gameRunning = false;
+        let keys = {};
+        
+        // Maze layout (1 = wall, 0 = path, 2 = pellet, 3 = power pellet)
+        const mazeLayout = [
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+            [1,2,2,2,2,2,2,2,2,1,2,2,2,2,2,2,2,2,1],
+            [1,2,1,1,2,1,1,1,2,1,2,1,1,1,2,1,1,2,1],
+            [1,3,1,1,2,1,1,1,2,1,2,1,1,1,2,1,1,3,1],
+            [1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1],
+            [1,2,1,1,2,1,2,1,1,1,1,1,2,1,2,1,1,2,1],
+            [1,2,2,2,2,1,2,2,2,1,2,2,2,1,2,2,2,2,1],
+            [1,1,1,1,2,1,1,1,0,1,0,1,1,1,2,1,1,1,1],
+            [0,0,0,1,2,1,0,0,0,0,0,0,0,1,2,1,0,0,0],
+            [1,1,1,1,2,1,0,1,1,0,1,1,0,1,2,1,1,1,1],
+            [0,0,0,0,2,0,0,1,0,0,0,1,0,0,2,0,0,0,0],
+            [1,1,1,1,2,1,0,1,1,1,1,1,0,1,2,1,1,1,1],
+            [0,0,0,1,2,1,0,0,0,0,0,0,0,1,2,1,0,0,0],
+            [1,1,1,1,2,1,0,1,1,1,1,1,0,1,2,1,1,1,1],
+            [1,2,2,2,2,2,2,2,2,1,2,2,2,2,2,2,2,2,1],
+            [1,2,1,1,2,1,1,1,2,1,2,1,1,1,2,1,1,2,1],
+            [1,3,2,1,2,2,2,2,2,2,2,2,2,2,2,1,2,3,1],
+            [1,1,2,1,2,1,2,1,1,1,1,1,2,1,2,1,2,1,1],
+            [1,2,2,2,2,1,2,2,2,1,2,2,2,1,2,2,2,2,1],
+            [1,2,1,1,1,1,1,1,2,1,2,1,1,1,1,1,1,2,1],
+            [1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1],
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+        ];
+        
+        const cellSize = 4;
+        const mazeOffsetX = -(mazeLayout[0].length * cellSize) / 2;
+        const mazeOffsetZ = -(mazeLayout.length * cellSize) / 2;
+        
+        // Initialize Three.js
+        function init() {
+            scene = new THREE.Scene();
+            scene.fog = new THREE.Fog(0x0a0e27, 10, 100);
+            
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 50, 50);
+            camera.lookAt(0, 0, 0);
+            
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.body.appendChild(renderer.domElement);
+            
+            // Lighting
+            const ambientLight = new THREE.AmbientLight(0x404040, 1.5);
+            scene.add(ambientLight);
+            
+            const pointLight = new THREE.PointLight(0xffffff, 1, 100);
+            pointLight.position.set(0, 30, 0);
+            pointLight.castShadow = true;
+            scene.add(pointLight);
+            
+            const directionalLight = new THREE.DirectionalLight(0xffd700, 0.5);
+            directionalLight.position.set(10, 20, 10);
+            scene.add(directionalLight);
+            
+            // Create maze
+            createMaze();
+            
+            // Create Pac-Man
+            createPacman();
+            
+            // Create Ghosts
+            createGhosts();
+            
+            // Event listeners
+            window.addEventListener('resize', onWindowResize);
+            document.addEventListener('keydown', (e) => keys[e.key.toLowerCase()] = true);
+            document.addEventListener('keyup', (e) => keys[e.key.toLowerCase()] = false);
+            
+            animate();
+        }
+        
+        function createMaze() {
+            for (let row = 0; row < mazeLayout.length; row++) {
+                maze[row] = [];
+                for (let col = 0; col < mazeLayout[row].length; col++) {
+                    const cell = mazeLayout[row][col];
+                    const x = mazeOffsetX + col * cellSize;
+                    const z = mazeOffsetZ + row * cellSize;
+                    
+                    if (cell === 1) {
+                        // Wall
+                        const geometry = new THREE.BoxGeometry(cellSize, cellSize * 1.5, cellSize);
+                        const material = new THREE.MeshPhongMaterial({ 
+                            color: 0x1e3a8a,
+                            emissive: 0x0a1f4d,
+                            shininess: 100
+                        });
+                        const wall = new THREE.Mesh(geometry, material);
+                        wall.position.set(x, cellSize * 0.75, z);
+                        wall.castShadow = true;
+                        wall.receiveShadow = true;
+                        scene.add(wall);
+                        maze[row][col] = { type: 'wall', mesh: wall };
+                    } else if (cell === 2) {
+                        // Pellet
+                        const geometry = new THREE.SphereGeometry(0.3, 16, 16);
+                        const material = new THREE.MeshPhongMaterial({ 
+                            color: 0xffff00,
+                            emissive: 0xffaa00,
+                            emissiveIntensity: 0.8
+                        });
+                        const pellet = new THREE.Mesh(geometry, material);
+                        pellet.position.set(x, 0.5, z);
+                        scene.add(pellet);
+                        pellets.push({ mesh: pellet, position: { x, z }, collected: false });
+                        maze[row][col] = { type: 'pellet' };
+                    } else if (cell === 3) {
+                        // Power Pellet
+                        const geometry = new THREE.SphereGeometry(0.6, 16, 16);
+                        const material = new THREE.MeshPhongMaterial({ 
+                            color: 0xff00ff,
+                            emissive: 0xff00aa,
+                            emissiveIntensity: 1
+                        });
+                        const powerPellet = new THREE.Mesh(geometry, material);
+                        powerPellet.position.set(x, 0.5, z);
+                        scene.add(powerPellet);
+                        powerPellets.push({ mesh: powerPellet, position: { x, z }, collected: false });
+                        maze[row][col] = { type: 'powerPellet' };
+                    } else {
+                        maze[row][col] = { type: 'empty' };
+                    }
+                }
+            }
+            
+            // Floor
+            const floorGeometry = new THREE.PlaneGeometry(mazeLayout[0].length * cellSize, mazeLayout.length * cellSize);
+            const floorMaterial = new THREE.MeshPhongMaterial({ color: 0x000000 });
+            const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+        }
+        
+        function createPacman() {
+            const geometry = new THREE.SphereGeometry(1.5, 32, 32, 0, Math.PI * 2, 0, Math.PI * 1.5);
+            const material = new THREE.MeshPhongMaterial({ 
+                color: 0xffff00,
+                emissive: 0xffaa00,
+                shininess: 100
+            });
+            pacman = new THREE.Mesh(geometry, material);
+            pacman.position.set(mazeOffsetX + cellSize, 1.5, mazeOffsetZ + cellSize);
+            pacman.rotation.y = 0;
+            pacman.castShadow = true;
+            scene.add(pacman);
+            
+            // Add eyes
+            const eyeGeometry = new THREE.SphereGeometry(0.3, 16, 16);
+            const eyeMaterial = new THREE.MeshPhongMaterial({ color: 0x000000 });
+            const eye = new THREE.Mesh(eyeGeometry, eyeMaterial);
+            eye.position.set(0.8, 0.5, 0.8);
+            pacman.add(eye);
+        }
+        
+        function createGhosts() {
+            const colors = [0xff0000, 0x00ffff, 0xffb8ff, 0xffb852];
+            const startPositions = [
+                { x: 0, z: 0 },
+                { x: cellSize * 2, z: 0 },
+                { x: -cellSize * 2, z: 0 },
+                { x: 0, z: cellSize * 2 }
+            ];
+            
+            for (let i = 0; i < 4; i++) {
+                const ghost = new THREE.Group();
+                
+                // Body
+                const bodyGeometry = new THREE.SphereGeometry(1.2, 32, 32, 0, Math.PI * 2, 0, Math.PI);
+                const bodyMaterial = new THREE.MeshPhongMaterial({ 
+                    color: colors[i],
+                    emissive: colors[i],
+                    emissiveIntensity: 0.5
+                });
+                const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
+                body.position.y = 0.6;
+                ghost.add(body);
+                
+                // Skirt
+                const skirtGeometry = new THREE.CylinderGeometry(1.2, 1.2, 1.2, 32, 1, true);
+                const skirt = new THREE.Mesh(skirtGeometry, bodyMaterial);
+                skirt.position.y = 0;
+                ghost.add(skirt);
+                
+                // Eyes
+                const eyeGeometry = new THREE.SphereGeometry(0.3, 16, 16);
+                const eyeMaterial = new THREE.MeshPhongMaterial({ color: 0xffffff });
+                const leftEye = new THREE.Mesh(eyeGeometry, eyeMaterial);
+                leftEye.position.set(-0.4, 1, 0.8);
+                ghost.add(leftEye);
+                
+                const rightEye = new THREE.Mesh(eyeGeometry, eyeMaterial);
+                rightEye.position.set(0.4, 1, 0.8);
+                ghost.add(rightEye);
+                
+                // Pupils
+                const pupilGeometry = new THREE.SphereGeometry(0.15, 16, 16);
+                const pupilMaterial = new THREE.MeshPhongMaterial({ color: 0x000000 });
+                const leftPupil = new THREE.Mesh(pupilGeometry, pupilMaterial);
+                leftPupil.position.set(-0.4, 1, 1);
+                ghost.add(leftPupil);
+                
+                const rightPupil = new THREE.Mesh(pupilGeometry, pupilMaterial);
+                rightPupil.position.set(0.4, 1, 1);
+                ghost.add(rightPupil);
+                
+                ghost.position.set(
+                    startPositions[i].x,
+                    1,
+                    startPositions[i].z
+                );
+                
+                scene.add(ghost);
+                ghosts.push({
+                    mesh: ghost,
+                    velocity: { x: 0, z: 0 },
+                    color: colors[i]
+                });
+            }
+        }
+        
+        function startGame() {
+            document.getElementById('startScreen').classList.add('hidden');
+            gameRunning = true;
+        }
+        
+        function updatePacman() {
+            if (!gameRunning) return;
+            
+            const speed = 0.15;
+            let newX = pacman.position.x;
+            let newZ = pacman.position.z;
+            
+            if (keys['arrowup'] || keys['w']) {
+                newZ -= speed;
+                pacman.rotation.y = Math.PI;
+            }
+            if (keys['arrowdown'] || keys['s']) {
+                newZ += speed;
+                pacman.rotation.y = 0;
+            }
+            if (keys['arrowleft'] || keys['a']) {
+                newX -= speed;
+                pacman.rotation.y = Math.PI / 2;
+            }
+            if (keys['arrowright'] || keys['d']) {
+                newX += speed;
+                pacman.rotation.y = -Math.PI / 2;
+            }
+            
+            // Collision detection
+            if (!checkWallCollision(newX, newZ)) {
+                pacman.position.x = newX;
+                pacman.position.z = newZ;
+            }
+            
+            // Mouth animation
+            const time = Date.now() * 0.005;
+            const mouthAngle = Math.abs(Math.sin(time)) * 0.5;
+            pacman.geometry = new THREE.SphereGeometry(1.5, 32, 32, mouthAngle, Math.PI * 2 - mouthAngle * 2, 0, Math.PI * 1.5);
+            
+            // Check pellet collection
+            checkPelletCollection();
+        }
+        
+        function checkWallCollision(x, z) {
+            const col = Math.floor((x - mazeOffsetX) / cellSize);
+            const row = Math.floor((z - mazeOffsetZ) / cellSize);
+            
+            if (row < 0 || row >= maze.length || col < 0 || col >= maze[0].length) {
+                return true;
+            }
+            
+            return maze[row][col].type === 'wall';
+        }
+        
+        function checkPelletCollection() {
+            pellets.forEach(pellet => {
+                if (!pellet.collected) {
+                    const distance = Math.sqrt(
+                        Math.pow(pacman.position.x - pellet.position.x, 2) +
+                        Math.pow(pacman.position.z - pellet.position.z, 2)
+                    );
+                    
+                    if (distance < 2) {
+                        pellet.collected = true;
+                        scene.remove(pellet.mesh);
+                        score += 10;
+                        updateScore();
+                        checkLevelComplete();
+                    }
+                }
+            });
+            
+            powerPellets.forEach(pellet => {
+                if (!pellet.collected) {
+                    const distance = Math.sqrt(
+                        Math.pow(pacman.position.x - pellet.position.x, 2) +
+                        Math.pow(pacman.position.z - pellet.position.z, 2)
+                    );
+                    
+                    if (distance < 2) {
+                        pellet.collected = true;
+                        scene.remove(pellet.mesh);
+                        score += 50;
+                        updateScore();
+                        checkLevelComplete();
+                    }
+                }
+            });
+        }
+        
+        function updateGhosts() {
+            if (!gameRunning) return;
+            
+            ghosts.forEach((ghost, index) => {
+                // Simple AI: move randomly
+                if (Math.random() < 0.02) {
+                    const directions = [{ x: 0.08, z: 0 }, { x: -0.08, z: 0 }, { x: 0, z: 0.08 }, { x: 0, z: -0.08 }];
+                    const dir = directions[Math.floor(Math.random() * directions.length)];
+                    ghost.velocity = dir;
+                }
+                
+                const newX = ghost.mesh.position.x + ghost.velocity.x;
+                const newZ = ghost.mesh.position.z + ghost.velocity.z;
+                
+                if (!checkWallCollision(newX, newZ)) {
+                    ghost.mesh.position.x = newX;
+                    ghost.mesh.position.z = newZ;
+                }
+                
+                // Bob animation
+                ghost.mesh.position.y = 1 + Math.sin(Date.now() * 0.003 + index) * 0.2;
+                
+                // Check collision with Pac-Man
+                const distance = Math.sqrt(
+                    Math.pow(pacman.position.x - ghost.mesh.position.x, 2) +
+                    Math.pow(pacman.position.z - ghost.mesh.position.z, 2)
+                );
+                
+                if (distance < 3) {
+                    loseLife();
+                }
+            });
+        }
+        
+        function loseLife() {
+            if (!gameRunning) return;
+            
+            lives--;
+            updateLives();
+            
+            if (lives <= 0) {
+                gameOver();
+            } else {
+                // Reset positions
+                pacman.position.set(mazeOffsetX + cellSize, 1.5, mazeOffsetZ + cellSize);
+                ghosts.forEach((ghost, i) => {
+                    ghost.mesh.position.set(0, 1, i * cellSize);
+                    ghost.velocity = { x: 0, z: 0 };
+                });
+            }
+        }
+        
+        function checkLevelComplete() {
+            const allCollected = pellets.every(p => p.collected) && powerPellets.every(p => p.collected);
+            if (allCollected) {
+                level++;
+                updateLevel();
+                alert('Level Complete! Score: ' + score);
+                location.reload();
+            }
+        }
+        
+        function gameOver() {
+            gameRunning = false;
+            document.getElementById('finalScore').textContent = 'Final Score: ' + score;
+            document.getElementById('gameOver').classList.remove('hidden');
+        }
+        
+        function updateScore() {
+            document.getElementById('scoreValue').textContent = score;
+        }
+        
+        function updateLives() {
+            document.getElementById('livesValue').textContent = lives;
+        }
+        
+        function updateLevel() {
+            document.getElementById('levelValue').textContent = level;
+        }
+        
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            updatePacman();
+            updateGhosts();
+            
+            // Animate pellets
+            pellets.forEach((pellet, i) => {
+                if (!pellet.collected) {
+                    pellet.mesh.position.y = 0.5 + Math.sin(Date.now() * 0.003 + i * 0.5) * 0.2;
+                    pellet.mesh.rotation.y += 0.02;
+                }
+            });
+            
+            powerPellets.forEach((pellet, i) => {
+                if (!pellet.collected) {
+                    pellet.mesh.position.y = 0.5 + Math.sin(Date.now() * 0.005 + i * 0.5) * 0.3;
+                    pellet.mesh.rotation.y += 0.05;
+                    pellet.mesh.scale.setScalar(1 + Math.sin(Date.now() * 0.005 + i) * 0.2);
+                }
+            });
+            
+            // Camera follows Pac-Man
+            if (pacman) {
+                camera.position.x = pacman.position.x;
+                camera.position.z = pacman.position.z + 30;
+                camera.position.y = 30;
+                camera.lookAt(pacman.position);
+            }
+            
+            renderer.render(scene, camera);
+        }
+        
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+        
+        // Initialize the game
+        init();
+    </script>
+</body>
+</html>
